@@ -1,3 +1,4 @@
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,7 +25,7 @@ from han_grid.io import (
     write_json,
 )
 from han_grid.merge import ROOT, postscript_name, read_sans, set_names, variation_sequences
-from han_grid.nerd import capacity_check, find_patcher
+from han_grid.nerd import capacity_check, find_patcher, fontforge_environment, fontforge_runtime
 from han_grid.outlines import cff1_for_fontforge, cff2_from_fontforge
 from han_grid.regions import union_sans
 from han_grid.sources import latest_tag, load_sources
@@ -374,6 +375,33 @@ class PatcherTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Another Han Grid"):
                     with workspace_lock(temporary):
                         pass
+
+
+class FontForgeRuntimeTests(unittest.TestCase):
+    def fake_fontforge(self, root, body):
+        path = root / "fontforge"
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(0o755)
+        return str(path)
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell script stands in for FontForge")
+    def test_mismatched_python_library_is_reported_before_patching(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fontforge = self.fake_fontforge(root, "echo \"ModuleNotFoundError: No module named 'math'\" >&2\nexit 1\n")
+            with self.assertRaisesRegex(ValueError, "LD_LIBRARY_PATH"):
+                fontforge_runtime(fontforge, root)
+
+    @unittest.skipIf(os.name == "nt", "POSIX shell script stands in for FontForge")
+    def test_caller_python_variables_do_not_reach_fontforge(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fontforge = self.fake_fontforge(
+                root, 'if [ -n "$PYTHONHOME$PYTHONPATH" ]; then exit 1; fi\necho HAN_GRID_FF_VERSION=20230101\n'
+            )
+            with patch.dict(os.environ, {"PYTHONHOME": "/elsewhere", "PYTHONPATH": "/elsewhere"}):
+                self.assertEqual(fontforge_runtime(fontforge, root), "20230101")
+            self.assertNotIn("PYTHONHOME", fontforge_environment(root))
 
 
 class RegionalUnionTests(unittest.TestCase):

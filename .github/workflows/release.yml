@@ -89,14 +89,17 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - name: Install FontForge and HarfBuzz
+      # FontForge embeds Ubuntu's Python. actions/setup-python would put its
+      # own libpython on LD_LIBRARY_PATH and break FontForge's standard
+      # library, so this job uses a venv of the system Python instead.
+      - name: Install Python, FontForge and HarfBuzz
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fontforge python3-fontforge libharfbuzz-bin zip
-          fontforge -lang=py -c "import fontforge, psMat; print(fontforge.version())"
+          sudo apt-get install -y --no-install-recommends \
+            python3 python3-venv fontforge python3-fontforge libharfbuzz-bin zip
+          fontforge -lang=py -c "import fontforge, psMat, math, json, logging; print(fontforge.version())"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
       - run: python -m pip install -e .
 
       - name: Restore locked upstream fonts

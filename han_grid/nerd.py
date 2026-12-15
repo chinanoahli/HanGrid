@@ -111,12 +111,51 @@ def patcher_fingerprint(directory):
     return digest.hexdigest()
 
 
+# Variables that point an embedded interpreter at the caller's Python.
+FOREIGN_PYTHON_VARIABLES = ("PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONEXECUTABLE")
+# The patcher and probe import these standard modules, several of which are
+# C extensions; a mismatched libpython fails to load them.
+RUNTIME_CHECK = (
+    "import fontforge, psMat, math, json, logging, pathlib, re; " "print('HAN_GRID_FF_VERSION=' + fontforge.version())"
+)
+
+
+def fontforge_environment(workspace):
+    """Environment for FontForge's own Python, isolated from the caller's."""
+    environment = {key: value for key, value in os.environ.items() if key not in FOREIGN_PYTHON_VARIABLES}
+    environment["XDG_CONFIG_HOME"] = str(Path(workspace) / ".han-grid" / "fontforge-config")
+    return environment
+
+
+def fontforge_runtime(fontforge, workspace):
+    """Return FontForge's version after checking its Python can load the standard library."""
+    runtime = subprocess.run(
+        [fontforge, "-lang=py", "-c", RUNTIME_CHECK],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        env=fontforge_environment(workspace),
+        timeout=60,
+    )
+    found = re.search(r"HAN_GRID_FF_VERSION=([A-Za-z0-9._-]+)", runtime.stdout)
+    if runtime.returncode == 0 and found is not None:
+        return found.group(1)
+    details = "\n".join((runtime.stdout + runtime.stderr).strip().splitlines()[-6:])
+    hint = ""
+    if "No module named" in details:
+        hint = (
+            " FontForge's Python cannot load its standard library, usually because LD_LIBRARY_PATH or "
+            "DYLD_LIBRARY_PATH makes it load another Python's libpython (for example from actions/setup-python). "
+            "Run han-grid from the Python that FontForge links, or clear that variable."
+        )
+    raise ValueError(f"FontForge must provide Python support with fontforge and psMat modules.{hint}\n{details}")
+
+
 def run_fontforge(arguments, workspace, log_path, cwd=None):
     executable = arguments[0]
     if shutil.which(executable) is None and not Path(executable).is_file():
         raise ValueError("FontForge is required for Nerd processing. Install FontForge with Python support")
-    environment = dict(os.environ)
-    environment["XDG_CONFIG_HOME"] = str(Path(workspace) / ".han-grid" / "fontforge-config")
+    environment = fontforge_environment(workspace)
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("wb") as log:
@@ -408,25 +447,7 @@ def patch_fonts(
     fontforge = str(Path(shutil.which(fontforge) or fontforge).resolve())
     directory = find_patcher(workspace, override)
     fingerprint = patcher_fingerprint(directory)
-    environment = dict(os.environ)
-    environment["XDG_CONFIG_HOME"] = str(Path(workspace) / ".han-grid" / "fontforge-config")
-    runtime = subprocess.run(
-        [
-            fontforge,
-            "-lang=py",
-            "-c",
-            "import fontforge, psMat; print('HAN_GRID_FF_VERSION=' + fontforge.version())",
-        ],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        env=environment,
-        timeout=60,
-    )
-    found = re.search(r"HAN_GRID_FF_VERSION=([A-Za-z0-9._-]+)", runtime.stdout)
-    if runtime.returncode or found is None:
-        raise ValueError("FontForge must provide Python support with fontforge and psMat modules")
-    ff_version = found.group(1)
+    ff_version = fontforge_runtime(fontforge, workspace)
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / "nerd-manifest.json"
