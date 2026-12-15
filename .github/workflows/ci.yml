@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build and check an SC+JP Regular font from the locked upstream sources
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff==0.8.6
+      - run: ruff check .
+      - run: ruff format --check .
+
+  unit:
+    # Synthetic fonts only; the upstream sources are not needed.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e .
+      - run: python -m unittest discover -s tests -v
+
+  build:
+    # Fetches about 1 GB of locked fonts, so it runs on main and on request.
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.build)
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y libharfbuzz-bin
+      - run: python -m pip install -e .
+      - uses: actions/cache@v4
+        with:
+          path: .han-grid/upstream
+          key: upstream-${{ hashFiles('han-grid.lock.json') }}
+      - run: han-grid fetch
+      - run: han-grid build --languages sc jp --weights Regular --styles upright --format both --output dist/ci
+      - name: Check every character's cell width with HarfBuzz
+        run: python scripts/check_grid_shaping.py dist/ci/*/base/otf/*.otf dist/ci/*/base/ttf/*.ttf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: han-grid-sc-jp-regular
+          path: |
+            dist/ci/**/*.otf
+            dist/ci/**/*.ttf
+            dist/ci/build-manifest.json
+          retention-days: 7

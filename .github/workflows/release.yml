@@ -1,0 +1,166 @@
+name: Release
+
+# Builds every combination of the five regions with Windows trimming, Nerd
+# Fonts icons and collections, and attaches one ZIP per combination to a
+# GitHub release. Each ZIP holds only the final fonts and the licenses of
+# the projects they come from.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create or update, such as v1.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  FAMILY_NAME: Han Grid Mono
+  PYTHON_VERSION: "3.12"
+  # Official Nerd Fonts patcher; the hash pins the exact archive.
+  FONT_PATCHER_URL: https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/FontPatcher.zip
+  FONT_PATCHER_SHA256: 42bcb32145499a35732274c7fc48deb434ad0d2e0e118f98527c1479c6fa251a
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install -e .
+
+      - name: Restore locked upstream fonts
+        id: upstream
+        uses: actions/cache/restore@v4
+        with:
+          path: .han-grid/upstream
+          key: upstream-${{ hashFiles('han-grid.lock.json') }}
+      - name: Fetch locked upstream fonts
+        run: han-grid fetch
+      - name: Save locked upstream fonts
+        if: steps.upstream.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .han-grid/upstream
+          key: upstream-${{ hashFiles('han-grid.lock.json') }}
+
+      - name: Plan region combinations
+        id: matrix
+        run: |
+          python scripts/release_matrix.py --pretty
+          echo "matrix=$(python scripts/release_matrix.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; assets will be replaced."
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file CHANGELOG.md
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file CHANGELOG.md
+          fi
+
+  build:
+    name: build ${{ matrix.label }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install FontForge and HarfBuzz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fontforge python3-fontforge libharfbuzz-bin zip
+          fontforge -lang=py -c "import fontforge, psMat; print(fontforge.version())"
+      - run: python -m pip install -e .
+
+      - name: Restore locked upstream fonts
+        uses: actions/cache/restore@v4
+        with:
+          path: .han-grid/upstream
+          key: upstream-${{ hashFiles('han-grid.lock.json') }}
+          fail-on-cache-miss: true
+      - run: han-grid fetch
+
+      - name: Download Nerd Fonts FontPatcher
+        run: |
+          mkdir -p Tools
+          curl -sSfL -o Tools/FontPatcher.zip "$FONT_PATCHER_URL"
+          echo "$FONT_PATCHER_SHA256  Tools/FontPatcher.zip" | sha256sum --check
+
+      - name: Build ${{ matrix.label }} (default ${{ matrix.default_region }})
+        run: |
+          nerd=()
+          if [ "${{ matrix.nerd }}" = true ]; then nerd=(--nerd); fi
+          han-grid build --languages ${{ matrix.languages }} --trim-windows \
+            --default-region ${{ matrix.default_region }} --format otf \
+            --family-name "$FAMILY_NAME" "${nerd[@]}" --collection --jobs 4 --output ./dist
+
+      - name: Check every character's cell width
+        run: |
+          find dist -path '*/base/otf/*.otf' -o -path '*/nerd/otf/*.otf' | sort > fonts.txt
+          mapfile -t fonts < fonts.txt
+          test "${#fonts[@]}" -gt 0
+          python scripts/check_grid_shaping.py --widths-only "${fonts[@]}"
+
+      - name: Package final fonts and licenses
+        id: package
+        run: |
+          name="HanGridMono-${{ matrix.label }}"
+          stage="package/$name"
+          mkdir -p "$stage/OTF" "$stage/OTC" "$stage/LICENSES"
+          find dist -path '*/base/otf/*.otf' -exec cp {} "$stage/OTF/" \;
+          if [ "${{ matrix.nerd }}" = true ]; then
+            mkdir -p "$stage/OTF-NF"
+            find dist -path '*/nerd/otf/*.otf' -exec cp {} "$stage/OTF-NF/" \;
+            test -n "$(ls "$stage/OTF-NF")"
+            cp -R dist/NerdFont-Licenses "$stage/LICENSES/NerdFonts"
+          fi
+          find dist/collections -name '*.otc' -exec cp {} "$stage/OTC/" \;
+          cp dist/OFL-SourceHanSans.txt dist/OFL-SourceHanMono.txt "$stage/LICENSES/"
+          test "$(ls "$stage/OTF" | wc -l)" -eq 14
+          (cd package && zip -r -q -9 "../$name.zip" "$name")
+          ls -l "$name.zip"
+          echo "zip=$name.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "${{ steps.package.outputs.zip }}" --clobber
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$TAG" --draft=false

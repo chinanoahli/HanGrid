@@ -1,13 +1,14 @@
 """Regression checks for the previously observed quote and icon overlaps."""
 
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
 from han_grid.geometry import audit_geometry, outline_bounds, size_nerd_icons
+
 from test_han_grid import make_font
 
 
@@ -50,8 +51,13 @@ class GeometryTests(unittest.TestCase):
             make_font(path)
             with TTFont(path) as font:
                 # Settings icon, typical narrow icon, Powerline, pre-existing PUA.
-                for cp, left, right in ((0xF013, 0, 872), (0xF014, 10, 470),
-                                        (0xE0B0, -30, 500), (0xE0C2, 1, 1025), (0xE123, 0, 900)):
+                for cp, left, right in (
+                    (0xF013, 0, 872),
+                    (0xF014, 10, 470),
+                    (0xE0B0, -30, 500),
+                    (0xE0C2, 1, 1025),
+                    (0xE123, 0, 900),
+                ):
                     add_glyph(font, cp, left, right, 500)
                 # A new PUA alias must not give ordinary text a wider advance.
                 for table in font["cmap"].tables:
@@ -62,7 +68,38 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(result["nerd_icons"]["separator_glyphs"], 1)
             with TTFont(path) as font:
                 cmap = font.getBestCmap()
-                for cp, expected in ((0xF013, 1000), (0xF014, 500), (0xE0B0, 500), (0xE0C2, 1000),
-                                     (0xE123, 500), (ord("A"), 500), (0xE124, 500)):
+                for cp, expected in (
+                    (0xF013, 1000),
+                    (0xF014, 500),
+                    (0xE0B0, 500),
+                    (0xE0C2, 1000),
+                    (0xE123, 500),
+                    (ord("A"), 500),
+                    (0xE124, 500),
+                ):
                     self.assertEqual(font["hmtx"][cmap[cp]][0], expected)
                 self.assertEqual(outline_bounds(font.getGlyphSet(), cmap[0xF013]), (0, 0, 872, 500))
+
+
+class NewCharacterFittingTests(unittest.TestCase):
+    def test_patcher_symbols_follow_the_cell_policy(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "Example.ttf"
+            make_font(path)
+            with TTFont(path) as font:
+                original = set(font.getBestCmap())
+                add_glyph(font, 0x276F, 256, 744, 1000)  # ❯ is neutral: one cell
+                add_glyph(font, 0x2630, 50, 450, 500)  # ☰ is wide: two cells
+                font.save(path)
+            summary = size_nerd_icons(path, original, cell_policy="wide")
+            self.assertEqual(summary["nerd_icons"]["fitted_new_characters"], 2)
+            with TTFont(path) as font:
+                cmap, glyphs = font.getBestCmap(), font.getGlyphSet()
+                narrow, wide = cmap[0x276F], cmap[0x2630]
+                self.assertEqual(font["hmtx"][narrow][0], 500)
+                left, _, right, _ = outline_bounds(glyphs, narrow)
+                self.assertTrue(0 <= left and right <= 500)
+                self.assertAlmostEqual((left + right) / 2, 250, delta=2)
+                self.assertEqual(font["hmtx"][wide][0], 1000)
+                left, _, right, _ = outline_bounds(glyphs, wide)
+                self.assertAlmostEqual((left + right) / 2, 500, delta=2)

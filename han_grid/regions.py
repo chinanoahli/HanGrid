@@ -13,7 +13,8 @@ def public_region(region):
 
 
 def union_sans(repo, ref, regions, default_region, weight):
-    from build_mono import read_sans, variation_sequences
+    from .merge import read_sans, variation_sequences
+
     font = read_sans(repo, ref, default_region, weight)
     priority = [default_region, *(region for region in regions if region != default_region)]
     cmap, sequences, allowed = {}, {}, set()
@@ -22,11 +23,19 @@ def union_sans(repo, ref, regions, default_region, weight):
         with read_sans(repo, ref, region, weight, True) as regional:
             regional_cmap = regional.getBestCmap()
             table = regional["GSUB"].table
-            script = next((record.Script for record in table.ScriptList.ScriptRecord if record.ScriptTag == "hani"), None)
+            script = next(
+                (record.Script for record in table.ScriptList.ScriptRecord if record.ScriptTag == "hani"), None
+            )
             language = None
             if script:
-                language = next((record.LangSys for record in script.LangSysRecord
-                                 if record.LangSysTag.strip() == LANGUAGE_TAGS[region]), script.DefaultLangSys)
+                language = next(
+                    (
+                        record.LangSys
+                        for record in script.LangSysRecord
+                        if record.LangSysTag.strip() == LANGUAGE_TAGS[region]
+                    ),
+                    script.DefaultLangSys,
+                )
             pairs = {}
             if language:
                 for index in language.FeatureIndex:
@@ -36,8 +45,11 @@ def union_sans(repo, ref, regions, default_region, weight):
                     for lookup_id in feature.Feature.LookupListIndex:
                         for subtable in table.LookupList.Lookup[lookup_id].SubTable:
                             pairs.update(getattr(getattr(subtable, "ExtSubTable", subtable), "mapping", {}))
-            regional_maps[region] = {cp: pairs.get(glyph, glyph) for cp, glyph in regional_cmap.items()
-                                     if unicodedata.script(chr(cp)) == "Hani"}
+            regional_maps[region] = {
+                cp: pairs.get(glyph, glyph)
+                for cp, glyph in regional_cmap.items()
+                if unicodedata.script(chr(cp)) == "Hani"
+            }
             allowed.update(regional.getGlyphOrder())
             for cp, glyph in regional_cmap.items():
                 cmap.setdefault(cp, glyph)
@@ -47,42 +59,39 @@ def union_sans(repo, ref, regions, default_region, weight):
 
     for table in font["cmap"].tables:
         if table.format in {4, 12}:
-            table.cmap = {
-                cp: glyph for cp, glyph in cmap.items()
-                if table.format == 12 or cp <= 0xFFFF
-            }
+            table.cmap = {cp: glyph for cp, glyph in cmap.items() if table.format == 12 or cp <= 0xFFFF}
     font["cmap"].tables = [table for table in font["cmap"].tables if table.format != 14]
     uvs = CmapSubtable.newSubtable(14)
     uvs.platformID, uvs.platEncID, uvs.language = 0, 5, 0
     uvs.cmap, uvs.uvsDict = {}, {}
     for (cp, selector), glyph in sorted(sequences.items()):
-        uvs.uvsDict.setdefault(selector, []).append(
-            (cp, None if cmap.get(cp) == glyph else glyph)
-        )
+        uvs.uvsDict.setdefault(selector, []).append((cp, None if cmap.get(cp) == glyph else glyph))
     font["cmap"].tables.append(uvs)
 
     # Explicitly retain only the chosen regional glyph sets. GSUB closure on
     # the full font would otherwise pull foreign localized alternates back in.
     outlines = font["CFF "]
     del font["CFF "]
-    script_tags = {
-        record.ScriptTag for tag in ("GSUB", "GPOS")
-        for record in font[tag].table.ScriptList.ScriptRecord
-    }
+    script_tags = {record.ScriptTag for tag in ("GSUB", "GPOS") for record in font[tag].table.ScriptList.ScriptRecord}
     scripts = [
-        f"{script}.{language}" for script in sorted(script_tags)
+        f"{script}.{language}"
+        for script in sorted(script_tags)
         for language in ["dflt", *(LANGUAGE_TAGS[region] for region in regions)]
     ]
     features = {
-        record.FeatureTag for tag in ("GSUB", "GPOS")
-        for record in font[tag].table.FeatureList.FeatureRecord
+        record.FeatureTag for tag in ("GSUB", "GPOS") for record in font[tag].table.FeatureList.FeatureRecord
     } - {"aalt", "calt", "liga", "pwid", "halt"}
     if "JP" not in regions:
         features -= {"jp78", "jp83", "jp90", "nlck"}
     options = subset.Options(
-        layout_features=sorted(features), layout_scripts=scripts,
-        layout_closure=False, name_IDs=["*"], name_languages=["*"],
-        name_legacy=True, notdef_outline=True, recalc_average_width=False,
+        layout_features=sorted(features),
+        layout_scripts=scripts,
+        layout_closure=False,
+        name_IDs=["*"],
+        name_languages=["*"],
+        name_legacy=True,
+        notdef_outline=True,
+        recalc_average_width=False,
     )
     selection = subset.Subsetter(options=options)
     selection.populate(
@@ -166,8 +175,9 @@ def set_han_localizations(font, cmap, regional_maps, default_region, alias_sourc
                 replacements[cmap[cp]] = glyph
             replacements = {source: target for source, target in replacements.items() if source != target}
             for lang in targets:
-                lang.FeatureIndex = [index for index in lang.FeatureIndex
-                                     if table.FeatureList.FeatureRecord[index].FeatureTag != "locl"]
+                lang.FeatureIndex = [
+                    index for index in lang.FeatureIndex if table.FeatureList.FeatureRecord[index].FeatureTag != "locl"
+                ]
                 if replacements:
                     subtable = otTables.SingleSubst()
                     subtable.mapping = replacements

@@ -1,37 +1,43 @@
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from fontTools.fontBuilder import FontBuilder
-from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.recordingPen import RecordingPen
+from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTCollection, TTFont
 from fontTools.ttLib.tables.O_S_2f_2 import Panose
 
-from build_mono import ROOT, postscript_name, read_sans, set_names, variation_sequences
 from han_grid.cli import make_parser, validate_build_arguments
 from han_grid.collections import collect_fonts
 from han_grid.io import (
-    SCHEMA, font_metadata, font_record, new_manifest, read_inputs,
-    stamp_font, workspace_lock, write_json,
+    SCHEMA,
+    font_metadata,
+    font_record,
+    new_manifest,
+    read_inputs,
+    stamp_font,
+    workspace_lock,
+    write_json,
 )
+from han_grid.merge import ROOT, postscript_name, read_sans, set_names, variation_sequences
 from han_grid.nerd import capacity_check, find_patcher
 from han_grid.outlines import cff1_for_fontforge, cff2_from_fontforge
 from han_grid.regions import union_sans
 from han_grid.sources import latest_tag, load_sources
 from han_grid.validation import (
-    coverage_digest, default_region, validate_identity,
+    coverage_digest,
+    default_region,
+    validate_identity,
 )
 
 
-def make_font(path, family="Example SC Subset", weight="Regular", coverage="subset",
-              italic=False, nerd=False):
+def make_font(path, family="Example SC Subset", weight="Regular", coverage="subset", italic=False, nerd=False):
     characters = (
-        set(range(0x20, 0x7F)) | set(range(0xFF01, 0xFF5F))
-        | set(range(0xFF66, 0xFF9E)) | {0x3000, 0x301, ord("中")}
+        set(range(0x20, 0x7F)) | set(range(0xFF01, 0xFF5F)) | set(range(0xFF66, 0xFF9E)) | {0x3000, 0x301, ord("中")}
     )
     mapping = {cp: f"uni{cp:04X}" for cp in characters}
     order = [".notdef", *mapping.values()]
@@ -61,27 +67,43 @@ def make_font(path, family="Example SC Subset", weight="Regular", coverage="subs
     panose = Panose()
     panose.bFamilyType, panose.bProportion = 2, 9
     builder.setupOS2(
-        sTypoAscender=880, sTypoDescender=-120, usWinAscent=880,
-        usWinDescent=120, panose=panose, usWeightClass=700 if weight == "Bold" else 400,
+        sTypoAscender=880,
+        sTypoDescender=-120,
+        usWinAscent=880,
+        usWinDescent=120,
+        panose=panose,
+        usWeightClass=700 if weight == "Bold" else 400,
     )
     style = weight + (" Italic" if italic else "")
-    builder.setupNameTable({
-        "familyName": family, "styleName": style,
-        "typographicFamily": family, "typographicSubfamily": style,
-        "fullName": f"{family} {style}",
-        "psName": f"ExampleSCSubset-{style.replace(' ', '')}",
-        "uniqueFontIdentifier": f"ExampleSCSubset-{style}",
-        "version": "Version 1.102",
-    })
+    builder.setupNameTable(
+        {
+            "familyName": family,
+            "styleName": style,
+            "typographicFamily": family,
+            "typographicSubfamily": style,
+            "fullName": f"{family} {style}",
+            "psName": f"ExampleSCSubset-{style.replace(' ', '')}",
+            "uniqueFontIdentifier": f"ExampleSCSubset-{style}",
+            "version": "Version 1.102",
+        }
+    )
     builder.setupPost(isFixedPitch=1, italicAngle=-12 if italic else 0)
     builder.setupMaxp()
     builder.font.save(path)
     with TTFont(path) as font:
         identity = {
-            "schema": SCHEMA, "producer": "han-grid", "coverage": coverage,
-            "languages": ["sc"], "default_region": "sc", "family_base": "Example",
-            "family_name": family, "nerd": nerd, "weight": weight, "italic": italic,
-            "group": "example-SC-default-SC", "version": "1.102",
+            "schema": SCHEMA,
+            "producer": "han-grid",
+            "coverage": coverage,
+            "languages": ["sc"],
+            "default_region": "sc",
+            "family_base": "Example",
+            "family_name": family,
+            "nerd": nerd,
+            "weight": weight,
+            "italic": italic,
+            "group": "example-SC-default-SC",
+            "version": "1.102",
             "coverage_digest": coverage_digest(font),
         }
     stamp_font(path, identity)
@@ -99,10 +121,20 @@ class CliTests(unittest.TestCase):
         self.assertEqual(args.styles, "both")
 
     def test_union_defaults_and_custom_family(self):
-        args = make_parser().parse_args([
-            "build", "--languages", "jp", "sc", "--format", "both",
-            "--family-name", "绘图 Mono", "--nerd", "--collection",
-        ])
+        args = make_parser().parse_args(
+            [
+                "build",
+                "--languages",
+                "jp",
+                "sc",
+                "--format",
+                "both",
+                "--family-name",
+                "绘图 Mono",
+                "--nerd",
+                "--collection",
+            ]
+        )
         self.assertEqual(default_region(args.languages), "sc")
         self.assertEqual(default_region(["jp", "tw"]), "jp")
         self.assertEqual(default_region(["jp", "sc"], "jp"), "jp")
@@ -146,7 +178,6 @@ class FontIdentityTests(unittest.TestCase):
             identity = validate_identity(path)
             self.assertEqual(identity["languages"], ["sc"])
             with TTFont(path) as font:
-                cmap = font.getBestCmap()
                 for table in font["cmap"].tables:
                     if table.isUnicode() and table.format in {4, 12}:
                         table.cmap.pop(ord("A"), None)
@@ -195,14 +226,11 @@ class FontIdentityTests(unittest.TestCase):
         result = capacity_check(font, probe, skip_glyph_check=True)
         self.assertEqual(result["upper_bound"], 65887)
         self.assertTrue(result["preflight_skipped"])
-        for command in (["build", "--nerd"], ["nerd", "input.otf"],
-                        ["trim", "input.otf", "--nerd"]):
+        for command in (["build", "--nerd"], ["nerd", "input.otf"], ["trim", "input.otf", "--nerd"]):
             with self.subTest(command=command):
                 parser = make_parser()
                 self.assertFalse(parser.parse_args(command).skip_nerd_glyph_check)
-                self.assertTrue(parser.parse_args(
-                    command + ["--skip-nerd-glyph-check"]
-                ).skip_nerd_glyph_check)
+                self.assertTrue(parser.parse_args(command + ["--skip-nerd-glyph-check"]).skip_nerd_glyph_check)
 
     def test_two_styles_round_trip_through_a_true_type_collection(self):
         with TemporaryDirectory() as temporary:
@@ -322,8 +350,11 @@ class PatcherTests(unittest.TestCase):
 
     def test_valid_zip_is_cached_and_invalidates_on_change(self):
         required = (
-            "font-patcher", "glyphnames.json", "src/glyphs/original-source.otf",
-            "bin/scripts/name_parser/FontnameParser.py", "bin/scripts/braille/Braille.py",
+            "font-patcher",
+            "glyphnames.json",
+            "src/glyphs/original-source.otf",
+            "bin/scripts/name_parser/FontnameParser.py",
+            "bin/scripts/braille/Braille.py",
         )
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -348,15 +379,24 @@ class PatcherTests(unittest.TestCase):
 class RegionalUnionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not (ROOT / "Src/SourceHanSans/.git").exists():
-            raise unittest.SkipTest("Initialize source submodules for regional union regression tests")
-        cls.lock = load_sources(ROOT)
+        try:
+            cls.lock = load_sources(ROOT)
+        except ValueError as error:
+            raise unittest.SkipTest(f"Run 'han-grid fetch' for regional union regression tests: {error}") from error
+        cls.sans = ROOT / cls.lock["sans"]["repository"]
 
     def test_internal_names_exclude_region_and_subset_labels(self):
         for base in (None, "Example Mono", "绘图 Mono"):
-            with self.subTest(base=base), read_sans(
-                ROOT / "Src/SourceHanSans", self.lock["sans"]["commit"], "SC", "Regular", True,
-            ) as font:
+            with (
+                self.subTest(base=base),
+                read_sans(
+                    self.sans,
+                    self.lock["sans"]["commit"],
+                    "SC",
+                    "Regular",
+                    True,
+                ) as font,
+            ):
                 family = base or "Han Grid Mono"
                 ps_name = set_names(font, font, "SC+TW", "Regular", False, "1.102", True, base)
                 self.assertEqual(font["name"].getDebugName(1), family)
@@ -373,12 +413,13 @@ class RegionalUnionTests(unittest.TestCase):
         ref = self.lock["sans"]["commit"]
         originals = {}
         for region in ("SC", "JP"):
-            with read_sans(ROOT / "Src/SourceHanSans", ref, region, "Regular", True) as font:
+            with read_sans(self.sans, ref, region, "Regular", True) as font:
                 originals[region] = (
-                    dict(font.getBestCmap()), set(font.getGlyphOrder()),
+                    dict(font.getBestCmap()),
+                    set(font.getGlyphOrder()),
                     set(variation_sequences(font)),
                 )
-        union = union_sans(ROOT / "Src/SourceHanSans", ref, ["SC", "JP"], "SC", "Regular")
+        union = union_sans(self.sans, ref, ["SC", "JP"], "SC", "Regular")
         try:
             sc, jp = originals["SC"][0], originals["JP"][0]
             cmap = union.getBestCmap()
@@ -405,9 +446,9 @@ class RegionalUnionTests(unittest.TestCase):
 
     def test_changing_default_region_changes_shared_glyph_choice(self):
         ref = self.lock["sans"]["commit"]
-        with read_sans(ROOT / "Src/SourceHanSans", ref, "JP", "Regular", True) as source:
+        with read_sans(self.sans, ref, "JP", "Regular", True) as source:
             expected = source.getBestCmap()[ord("骨")]
-        font = union_sans(ROOT / "Src/SourceHanSans", ref, ["SC", "JP"], "JP", "Regular")
+        font = union_sans(self.sans, ref, ["SC", "JP"], "JP", "Regular")
         try:
             strings = font["CFF "].cff.topDictIndex[0].CharStrings.charStrings
             self.assertEqual(strings[font.getBestCmap()[ord("骨")]], strings[expected])

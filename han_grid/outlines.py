@@ -1,13 +1,13 @@
 """Static CFF conversions at the FontForge compatibility boundary."""
 
+from fontTools.cffLib.CFFToCFF2 import convertCFFToCFF2
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
-from fontTools.cffLib.CFFToCFF2 import convertCFFToCFF2
 from fontTools.ttLib import TTFont, newTable
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 
-from build_mono import mappings_by_gid, variation_sequences
 from .io import temporary_output
+from .merge import mappings_by_gid, variation_sequences
 
 
 def signature(font):
@@ -38,15 +38,20 @@ def cff1_for_fontforge(source, destination):
             strings[name] = pen.getCharString()
         del font[outline_tag]
         builder = FontBuilder(font=font)
-        builder.setupCFF(postscript_name, {
-            # CFF1 strings are Latin-1. Unicode menu names remain in the
-            # original name table and are restored after FontForge processing.
-            "FullName": postscript_name,
-            "FamilyName": postscript_name.rsplit("-", 1)[0],
-            "isFixedPitch": True,
-            "FontBBox": [font["head"].xMin, font["head"].yMin, font["head"].xMax, font["head"].yMax],
-            "ItalicAngle": font["post"].italicAngle,
-        }, strings, {})
+        builder.setupCFF(
+            postscript_name,
+            {
+                # CFF1 strings are Latin-1. Unicode menu names remain in the
+                # original name table and are restored after FontForge processing.
+                "FullName": postscript_name,
+                "FamilyName": postscript_name.rsplit("-", 1)[0],
+                "isFixedPitch": True,
+                "FontBBox": [font["head"].xMin, font["head"].yMin, font["head"].xMax, font["head"].yMax],
+                "ItalicAngle": font["post"].italicAngle,
+            },
+            strings,
+            {},
+        )
         # Non-outline tables are GID-based; preserve their encoded data.
         for tag, data in originals.items():
             table = DefaultTable(tag)
@@ -76,8 +81,13 @@ def cff2_from_fontforge(source, destination, vertical_reference=None):
                     new_cmap = font.getBestCmap()
                     names = set(font.getGlyphOrder())
                     matches = {name: name for name in before.VOriginRecords if name in names}
-                    matches.update({old: new_cmap[cp] for cp, old in original.getBestCmap().items()
-                                    if cp in new_cmap and old in before.VOriginRecords})
+                    matches.update(
+                        {
+                            old: new_cmap[cp]
+                            for cp, old in original.getBestCmap().items()
+                            if cp in new_cmap and old in before.VOriginRecords
+                        }
+                    )
                     new_uvs = variation_sequences(font)
                     for sequence, old in variation_sequences(original).items():
                         new = new_uvs.get(sequence) if old in before.VOriginRecords else None

@@ -36,3 +36,6 @@ OFL-SourceHanMono.txt
 .DS_Store
 
 *-source-differences.json
+
+# Upstream checkouts from before han-grid fetch (formerly submodules)
+Src/

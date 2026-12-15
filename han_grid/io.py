@@ -1,9 +1,9 @@
 """Atomic files, font identity, and workspace operation locking."""
 
-from contextlib import contextmanager
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -28,8 +28,9 @@ def sha256(path):
 def temporary_output(destination):
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=destination.parent, prefix=f".{destination.stem}-",
-                            suffix=".tmp", delete=False) as stream:
+    with NamedTemporaryFile(
+        dir=destination.parent, prefix=f".{destination.stem}-", suffix=".tmp", delete=False
+    ) as stream:
         temporary = Path(stream.name)
     try:
         yield temporary
@@ -108,9 +109,15 @@ def read_inputs(inputs):
 
 def new_manifest(operation, sources=None):
     return {
-        "schema": SCHEMA, "producer": "han-grid", "tool_version": tool_version,
-        "fonttools_version": fonttools_version, "operation": operation,
-        "sources": sources or {}, "fonts": [], "collections": [], "failures": [],
+        "schema": SCHEMA,
+        "producer": "han-grid",
+        "tool_version": tool_version,
+        "fonttools_version": fonttools_version,
+        "operation": operation,
+        "sources": sources or {},
+        "fonts": [],
+        "collections": [],
+        "failures": [],
     }
 
 
@@ -127,9 +134,11 @@ def workspace_lock(workspace):
         try:
             if os.name == "nt":
                 import msvcrt
+
                 msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
+
                 fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
             raise ValueError("Another Han Grid operation is using this workspace; retry after it finishes") from error
@@ -138,10 +147,12 @@ def workspace_lock(workspace):
         finally:
             if os.name == "nt":
                 import msvcrt
+
                 stream.seek(0)
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 import fcntl
+
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 

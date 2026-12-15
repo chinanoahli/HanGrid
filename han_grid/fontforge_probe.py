@@ -2,15 +2,16 @@
 
 import json
 import logging
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import fontforge
 
 patcher_path, input_path, output_path = map(Path, sys.argv[1:4])
 sys.argv = [str(patcher_path), "--complete", "--careful", "--dry", str(input_path)]
 namespace = {
-    "__file__": str(patcher_path), "__name__": "_han_grid_patcher_probe",
+    "__file__": str(patcher_path),
+    "__name__": "_han_grid_patcher_probe",
     "__dir__": str(patcher_path.parent),
 }
 exec(compile(patcher_path.read_bytes(), str(patcher_path), "exec"), namespace)
@@ -53,10 +54,13 @@ for entry in patcher.patch_set:
     symbols.close()
 # FontForge can add .null and nonmarkingreturn control glyphs.
 output = {
-    "nerd_version": namespace["version"], "script_version": namespace["script_version"],
+    "nerd_version": namespace["version"],
+    "script_version": namespace["script_version"],
     "fontforge_version": fontforge.version(),
-    "destinations": sorted(destinations), "copy_operations": copied,
-    "resources": sorted(resources), "control_glyph_reserve": 2,
+    "destinations": sorted(destinations),
+    "copy_operations": copied,
+    "resources": sorted(resources),
+    "control_glyph_reserve": 2,
 }
 Path(output_path).write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 font.close()

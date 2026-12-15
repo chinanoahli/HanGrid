@@ -2,14 +2,14 @@
 
 import hashlib
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 
 from fontTools import unicodedata
 from fontTools.ttLib import TTFont
 
-from build_mono import WEIGHTS, mappings_by_gid, variation_sequences, verify_terminal_grid
 from .io import font_metadata, sha256
+from .merge import WEIGHTS, mappings_by_gid, variation_sequences, verify_terminal_grid
 from .regions import PUBLIC_REGIONS
 
 MAX_GLYPHS = 65535
@@ -36,9 +36,11 @@ def region_label(regions, default):
 
 
 def group_name(regions, default, coverage, family_base):
-    profile = ("full-" if coverage == "pan-cjk" else "") + "-".join(
-        region.upper() for region in regions
-    ) + f"-default-{default.upper()}"
+    profile = (
+        ("full-" if coverage == "pan-cjk" else "")
+        + "-".join(region.upper() for region in regions)
+        + f"-default-{default.upper()}"
+    )
     if family_base != "Han Grid Mono":
         slug = re.sub(r"[^A-Za-z0-9_-]", "-", family_base).strip("-")[:40] or "custom"
         digest = hashlib.sha256(family_base.encode("utf-8")).hexdigest()[:8]
@@ -51,26 +53,29 @@ def grid_metrics(font):
     return {
         cp: font["hmtx"][glyph][0]
         for cp, glyph in cmap.items()
-        if 0x20 <= cp <= 0x7E or 0xFF01 <= cp <= 0xFF5E or 0x3000 <= cp <= 0x303F
+        if 0x20 <= cp <= 0x7E
+        or 0xFF01 <= cp <= 0xFF5E
+        or 0x3000 <= cp <= 0x303F
         or unicodedata.script(chr(cp)) in {"Hani", "Hira", "Kana", "Hang", "Bopo"}
     }
-
 
 
 def variation_advances(font):
     cmap = font.getBestCmap()
     metrics = font["hmtx"].metrics
-    return {
-        sequence: metrics[glyph or cmap[sequence[0]]][0]
-        for sequence, glyph in variation_sequences(font).items()
-    }
+    return {sequence: metrics[glyph or cmap[sequence[0]]][0] for sequence, glyph in variation_sequences(font).items()}
 
 
 def coverage_digest(font):
     data = sorted(variation_sequences(font).keys())
-    return hashlib.sha256(json.dumps({
-        "codepoints": sorted(font.getBestCmap()), "variations": data,
-    }).encode("ascii")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(
+            {
+                "codepoints": sorted(font.getBestCmap()),
+                "variations": data,
+            }
+        ).encode("ascii")
+    ).hexdigest()
 
 
 def check_base_font(font, path, allow_filtered=False):
@@ -99,7 +104,9 @@ def validate_identity(path, require_subset=True, allow_nerd=False):
             if metadata.get("coverage") not in {"subset", "pan-cjk"}:
                 raise ValueError(f"Invalid coverage metadata: {path}")
             if require_subset and metadata["coverage"] != "subset" and not metadata.get("windows_trim"):
-                raise ValueError(f"Untrimmed Pan-CJK inputs are prohibited; run trim or build --trim-windows first: {path}")
+                raise ValueError(
+                    f"Untrimmed Pan-CJK inputs are prohibited; run trim or build --trim-windows first: {path}"
+                )
             if metadata.get("nerd") and not allow_nerd:
                 raise ValueError(f"Font already contains Nerd patches: {path}")
             family = font["name"].getDebugName(16) or font["name"].getDebugName(1) or ""
@@ -122,20 +129,28 @@ def validate_identity(path, require_subset=True, allow_nerd=False):
             if weight not in WEIGHTS:
                 raise ValueError(f"Unsupported legacy style {style}: {path}")
             metadata = {
-                "schema": 1, "producer": "han-grid", "coverage": "subset",
-                "languages": [region], "default_region": region,
+                "schema": 1,
+                "producer": "han-grid",
+                "coverage": "subset",
+                "languages": [region],
+                "default_region": region,
                 "group": f"{region.upper()}-default-{region.upper()}",
-                "family_base": "Han Grid Mono", "family_name": family,
-                "nerd": False, "legacy_input_sha256": sha256(path),
-                "weight": weight, "italic": italic,
+                "family_base": "Han Grid Mono",
+                "family_name": family,
+                "nerd": False,
+                "legacy_input_sha256": sha256(path),
+                "weight": weight,
+                "italic": italic,
                 "version": font["name"].getDebugName(5),
             }
             if "Nerd Font" in family:
                 raise ValueError(f"Use the original subset font: {path}")
         if not isinstance(metadata.get("group"), str) or not re.fullmatch(r"[A-Za-z0-9_-]+", metadata["group"]):
             raise ValueError(f"Invalid output group: {path}")
-        if not isinstance(metadata.get("languages"), list) or not metadata["languages"] or any(
-            not isinstance(region, str) or region not in PUBLIC_REGIONS for region in metadata["languages"]
+        if (
+            not isinstance(metadata.get("languages"), list)
+            or not metadata["languages"]
+            or any(not isinstance(region, str) or region not in PUBLIC_REGIONS for region in metadata["languages"])
         ):
             raise ValueError(f"Invalid font regions: {path}")
         if metadata.get("default_region") not in metadata["languages"]:
@@ -147,7 +162,8 @@ def validate_identity(path, require_subset=True, allow_nerd=False):
         if not metadata.get("nerd"):
             check_base_font(font, path, bool(metadata.get("windows_trim")))
         else:
-            from repair_nerd_mono import validate_grid
+            from .repair import validate_grid
+
             validate_grid(font, trusted=True)
             if font["post"].isFixedPitch != 1:
                 raise ValueError(f"Nerd font is missing its fixed-pitch repair: {path}")

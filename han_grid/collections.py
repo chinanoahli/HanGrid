@@ -1,11 +1,11 @@
 """Group and package standalone subset fonts into verified TTC/OTC collections."""
 
-from collections import defaultdict
 import hashlib
 import shutil
 import sys
-from tempfile import TemporaryDirectory
+from collections import defaultdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fontTools.ttLib import TTCollection, TTFont
 
@@ -51,8 +51,9 @@ def collect_fonts(paths, output, manifest_root=None):
             destination = output / source.relative_to(staging)
             destination.parent.mkdir(parents=True, exist_ok=True)
             source.replace(destination)
-            record["path"] = (destination.relative_to(manifest_root).as_posix()
-                              if manifest_root is not None else str(destination))
+            record["path"] = (
+                destination.relative_to(manifest_root).as_posix() if manifest_root is not None else str(destination)
+            )
             print(f"Packed {len(record['members'])} fonts into {destination}", flush=True)
         return records
 
@@ -62,8 +63,9 @@ def copy_collection_licenses(paths, root):
         target = root / name
         if target.exists():
             continue
-        source = next((parent / name for path in paths for parent in path.resolve().parents
-                       if (parent / name).exists()), None)
+        source = next(
+            (parent / name for path in paths for parent in path.resolve().parents if (parent / name).exists()), None
+        )
         if source is None and name != "NerdFont-Licenses":
             source = Path(__file__).parent / "licenses" / name
         if source is not None:
@@ -85,8 +87,9 @@ def stage_collections(paths, output):
     records = []
     for (group, nerd, extension), members in sorted(grouped.items()):
         from .naming import filename
+
         identity = {**identities[members[0]], "weight": "Collection", "italic": False}
-        destination = Path(output) / group / filename(identity, 'ttc' if extension == '.ttf' else 'otc')
+        destination = Path(output) / group / filename(identity, "ttc" if extension == ".ttf" else "otc")
         members = sorted(set(members))
         warnings = []
         for field in ("version", "braille"):
@@ -105,10 +108,7 @@ def stage_collections(paths, output):
             # cmap/post/layout tables and could normalize their binary encoding.
             for font in fonts:
                 font.close()
-            fonts = [
-                TTFont(path, lazy=True, recalcTimestamp=False, recalcBBoxes=False)
-                for path in members
-            ]
+            fonts = [TTFont(path, lazy=True, recalcTimestamp=False, recalcBBoxes=False) for path in members]
             collection = TTCollection()
             collection.fonts = fonts
             with temporary_output(destination) as temporary:
@@ -122,15 +122,24 @@ def stage_collections(paths, output):
                         if table_digest(member) != digests[index]:
                             with TTFont(members[index], lazy=True) as source:
                                 changed = [
-                                    tag for tag in source.reader.keys()
-                                    if normalized_table(tag, member.reader[tag]) != normalized_table(tag, source.reader[tag])
+                                    tag
+                                    for tag in source.reader.keys()
+                                    if normalized_table(tag, member.reader[tag])
+                                    != normalized_table(tag, source.reader[tag])
                                 ]
                             raise ValueError(f"Collection changed font tables for {names[index]}: {changed}")
-            records.append({
-                "path": str(destination.resolve()), "sha256": sha256(destination),
-                "group": group, "nerd": nerd, "format": destination.suffix[1:],
-                "members": names, "warnings": warnings, "member_sha256": [sha256(path) for path in members],
-            })
+            records.append(
+                {
+                    "path": str(destination.resolve()),
+                    "sha256": sha256(destination),
+                    "group": group,
+                    "nerd": nerd,
+                    "format": destination.suffix[1:],
+                    "members": names,
+                    "warnings": warnings,
+                    "member_sha256": [sha256(path) for path in members],
+                }
+            )
         finally:
             for font in fonts:
                 font.close()
